@@ -5148,11 +5148,15 @@ def _openai_live_service(
     backend = _openai_live_backend(config, integration)
     tool_target = None
     instructions = _effective_instructions(flow)
+    live_model = integration.default_realtime_model or DEFAULT_OPENAI_LIVE_MODEL
     if backend is not None:
         tool_target = _build_llm_service(config, flow, backend_integration=backend)
         context = LLMContext(tools=tools_schema) if tools_schema else LLMContext()
         delegation = OpenAILiveLLMService.ClientDelegation(
             backend=BackendLLMWorker(llm=tool_target, context=context)
+        )
+        logger.info(
+            "GPT-Live {} delegates to {} model {}", live_model, backend.name, tool_target.settings.model
         )
     else:
         backend_model = integration.default_model or DEFAULT_OPENAI_TEXT_MODEL
@@ -5166,11 +5170,12 @@ def _openai_live_service(
                 **({"reasoning": OpenAIResponsesReasoningConfig(effort=effort)} if effort else {}),
             )
         )
+        logger.info("GPT-Live {} delegates to Responses model {}", live_model, backend_model)
     llm = (service_class or OpenAILiveLLMService)(
         api_key=_integration_api_key(integration, "GPT-Live"),
         base_url=_openai_live_url(integration),
         settings=OpenAILiveLLMService.Settings(
-            model=integration.default_realtime_model or DEFAULT_OPENAI_LIVE_MODEL,
+            model=live_model,
             voice=integration.default_voice or DEFAULT_OPENAI_REALTIME_VOICE,
             system_instruction=(
                 instructions + "\nDelegate requests requiring Home Assistant tools, web search, "
