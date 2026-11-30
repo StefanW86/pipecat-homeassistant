@@ -182,6 +182,28 @@ class LazyOpenAILiveTests(unittest.IsolatedAsyncioTestCase):
         llm, _ = main._openai_live_service(config, flow, integration, None)
         self.assertEqual(llm._delegation.settings.reasoning.effort, "low")
 
+    def test_startup_log_names_the_live_and_the_delegation_model(self):
+        from loguru import logger
+
+        from app.config import IntegrationConfig
+
+        lines = []
+        sink = logger.add(lambda message: lines.append(message.record["message"]), level="INFO")
+        self.addCleanup(logger.remove, sink)
+        config, flow, integration = gpt_config("ws://127.0.0.1:1/v1/live/sessions")
+        integration.default_realtime_model = "gpt-live-1.1"
+        integration.default_model = "gpt-6-sol"
+        main._openai_live_service(config, flow, integration, None)
+        self.assertTrue(any("gpt-live-1.1" in m and "Responses" in m and "gpt-6-sol" in m for m in lines), lines)
+
+        lines.clear()
+        config.integrations.append(IntegrationConfig(
+            id="text", name="Text LLM", kind="openai_cloud", enabled=True, api_key="k", default_model="gpt-text-x",
+        ))
+        integration.delegation_integration_id = "text"
+        main._openai_live_service(config, flow, integration, None)
+        self.assertTrue(any("gpt-live-1.1" in m and "Text LLM" in m and "gpt-text-x" in m for m in lines), lines)
+
 
 if __name__ == "__main__":
     unittest.main()
