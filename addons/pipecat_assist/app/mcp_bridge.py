@@ -10,7 +10,7 @@ import uuid
 from collections import deque
 from collections.abc import Sequence
 from contextlib import suppress
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -29,6 +29,7 @@ class MCPAuthenticationError(RuntimeError):
 
 
 MCP_CALL_HISTORY: deque[dict[str, Any]] = deque(maxlen=100)
+REPEATED_CALL_WINDOW = timedelta(seconds=60)
 MCP_TOOLS_SCHEMA_CACHE: dict[tuple[str, str, tuple[str, ...]], tuple[ToolsSchema, float]] = {}
 LLM_SCHEMA_SCALAR_TYPES = {"string", "number", "integer", "boolean", "object", "array"}
 LLM_SCHEMA_STRING_FIELDS = {"description", "format", "title"}
@@ -212,6 +213,16 @@ def _new_history_item(name: str, arguments: dict[str, Any]) -> tuple[dict[str, A
     )
 
 
+def _is_recent_repeat(item: dict[str, Any]) -> bool:
+    started_at = datetime.fromisoformat(item["started_at"])
+    return any(
+        previous["tool"] == item["tool"]
+        and previous["arguments"] == item["arguments"]
+        and started_at - datetime.fromisoformat(previous["started_at"]) < REPEATED_CALL_WINDOW
+        for previous in MCP_CALL_HISTORY
+    )
+
+
 def _finish_history_item(
     history_item: dict[str, Any],
     started: float,
@@ -238,7 +249,13 @@ class RecordingMCPClient(MCPClient):
 
     async def call_tool(self, function_name: str, arguments: dict[str, Any]) -> str:
         history_item, started = _new_history_item(function_name, dict(arguments or {}))
-        logger.debug("Calling mcp tool '{}'", function_name)
+        logger.info(
+            "Calling MCP tool '{}' with {}",
+            function_name,
+            _compact_json(json.dumps(arguments or {}, ensure_ascii=False, sort_keys=True), limit=200),
+        )
+        if _is_recent_repeat(history_item):
+            logger.warning("MCP tool '{}' called again with identical arguments", function_name)
         results = None
         error = ""
         try:
