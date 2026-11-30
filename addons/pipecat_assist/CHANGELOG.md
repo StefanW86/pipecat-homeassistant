@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.8
+
+- Tell GPT-Live and its Responses delegation the current local date and time
+  on every session start, so date-relative requests ("today") resolve correctly.
+- Log MCP tool calls with their (shortened) arguments and warn when a tool is
+  called again with identical arguments within a minute.
+- Log the GPT-Live delegation model at startup.
+- Close running satellite sessions after a config update; the satellite
+  reconnects with the new tools and models.
+- Mask the satellite token in request log lines.
+
 ## 0.2.7
 
 - Escape the dashboard card name before rendering it as HTML, preventing

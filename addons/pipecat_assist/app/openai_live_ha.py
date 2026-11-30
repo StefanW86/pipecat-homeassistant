@@ -7,6 +7,7 @@ import audioop
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import datetime
 
 from pipecat.frames.frames import InputAudioRawFrame, LLMRunFrame, SpeechOutputAudioRawFrame
 from pipecat.pipeline.pipeline import Pipeline
@@ -61,6 +62,14 @@ def strict_nullable(schema):
     return out
 
 
+def _local_now() -> datetime:
+    return datetime.now().astimezone()
+
+
+def current_time_line(now: datetime) -> str:
+    return f"Current local date and time: {now:%A, %Y-%m-%d %H:%M} (UTC{now:%:z})."
+
+
 class HAOpenAILiveLLMService(OpenAILiveLLMService):
     """Observe Live turn progress without replacing Pipecat's delegation handling."""
 
@@ -80,6 +89,20 @@ class HAOpenAILiveLLMService(OpenAILiveLLMService):
         self.assist_on_transcript: Callable[[str], Awaitable[None]] | None = None
         self._awaiting_responses: set[str] = set()
         self._awaiting_continuation = False
+        self._responses_delegation = isinstance(self._delegation, OpenAILiveLLMService.ResponsesDelegation)
+        self._base_instructions = self._settings.system_instruction
+        self._base_delegation_instructions = (
+            self._delegation.settings.system_instruction if self._responses_delegation else None
+        )
+
+    async def _send_session_config(self):
+        # Satellite sessions run for days and the models have no clock: stamp
+        # the time on every session start (each wake in lazy mode).
+        stamp = current_time_line(_local_now())
+        self._settings.system_instruction = f"{self._base_instructions}\n\n{stamp}"
+        if self._responses_delegation:
+            self._delegation.settings.system_instruction = f"{self._base_delegation_instructions}\n\n{stamp}"
+        await super()._send_session_config()
 
     async def _handle_server_event(self, event):
         if isinstance(event, events.TranscriptDeltaEvent) and event.delta:

@@ -99,6 +99,7 @@ from app.audio_debug import (
     list_audio_recordings,
 )
 from app.api_auth import ApiAuthMiddleware, extract_token as _extract_token
+from app.log_redaction import install_token_redaction
 from app.esphome_provisioner import ESPHomeProvisioner
 from app.mcp_bridge import (
     CombinedMCPBridge,
@@ -121,6 +122,7 @@ from app.openai_live_lazy import LazyOpenAILiveLLMService
 from app.va_pipecat_protocol import VaPipecatProtocol
 from app.web_search_tool import run_gemini_web_search, run_openai_web_search, web_search_schema
 
+install_token_redaction()
 STORE = ConfigStore()
 STARTED_AT = time.time()
 UI_DIR = Path(__file__).parent / "ui"
@@ -839,6 +841,11 @@ async def api_status(request: Request):
     }
 
 
+# Tools and models are fixed when a session starts; a config update closes
+# these so the satellites reconnect (within ~1 s) with the new config.
+SATELLITE_SOCKETS: set[WebSocket] = set()
+
+
 @app.websocket("/api/assist/esphome")
 @app.websocket("/api/assist/browser/stream")
 async def api_esphome_satellite(websocket: WebSocket):
@@ -894,6 +901,7 @@ async def api_esphome_satellite(websocket: WebSocket):
     # would churn the satellite pipeline and MCP/model warm state.
     if not browser:
         runner_args.pipeline_idle_timeout_secs = None
+        SATELLITE_SOCKETS.add(websocket)
     try:
         await bot(runner_args)
     except WebSocketDisconnect:
@@ -909,6 +917,8 @@ async def api_esphome_satellite(websocket: WebSocket):
             await websocket.send_text(payload)
         with suppress(Exception):
             await websocket.close(code=1011)
+    finally:
+        SATELLITE_SOCKETS.discard(websocket)
 
 
 @app.get("/api/assist/config")
@@ -922,6 +932,11 @@ async def api_update_config(payload: dict[str, Any], request: Request):
     config = STORE.update_from_public(payload)
     _schedule_ha_assist_warmup(config, reason="config_update")
     ESPHOME_PROVISIONER.request_scan()
+    if SATELLITE_SOCKETS:
+        logger.info("Config updated: closing {} satellite session(s) to reconnect", len(SATELLITE_SOCKETS))
+    for satellite in list(SATELLITE_SOCKETS):
+        with suppress(Exception):
+            await satellite.close(code=1012, reason="config updated")
     return _config_response(config, request)
 
 
@@ -5148,11 +5163,15 @@ def _openai_live_service(
     backend = _openai_live_backend(config, integration)
     tool_target = None
     instructions = _effective_instructions(flow)
+    live_model = integration.default_realtime_model or DEFAULT_OPENAI_LIVE_MODEL
     if backend is not None:
         tool_target = _build_llm_service(config, flow, backend_integration=backend)
         context = LLMContext(tools=tools_schema) if tools_schema else LLMContext()
         delegation = OpenAILiveLLMService.ClientDelegation(
             backend=BackendLLMWorker(llm=tool_target, context=context)
+        )
+        logger.info(
+            "GPT-Live {} delegates to {} model {}", live_model, backend.name, tool_target.settings.model
         )
     else:
         backend_model = integration.default_model or DEFAULT_OPENAI_TEXT_MODEL
@@ -5166,11 +5185,12 @@ def _openai_live_service(
                 **({"reasoning": OpenAIResponsesReasoningConfig(effort=effort)} if effort else {}),
             )
         )
+        logger.info("GPT-Live {} delegates to Responses model {}", live_model, backend_model)
     llm = (service_class or OpenAILiveLLMService)(
         api_key=_integration_api_key(integration, "GPT-Live"),
         base_url=_openai_live_url(integration),
         settings=OpenAILiveLLMService.Settings(
-            model=integration.default_realtime_model or DEFAULT_OPENAI_LIVE_MODEL,
+            model=live_model,
             voice=integration.default_voice or DEFAULT_OPENAI_REALTIME_VOICE,
             system_instruction=(
                 instructions + "\nDelegate requests requiring Home Assistant tools, web search, "
