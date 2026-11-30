@@ -5,6 +5,7 @@ import functools
 import json
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -121,6 +122,56 @@ class LazyOpenAILiveTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(attempts), 2, "one retry after the back-off, not one per frame")
                 await worker.queue_frame(EndFrame())
                 await asyncio.wait_for(run, 5)
+
+    async def test_every_wake_tells_both_models_the_current_local_time(self):
+        starts = []
+
+        async def provider(socket):
+            starts.append(json.loads(await socket.recv()))
+            await socket.send(json.dumps({"type": "session.started", "session": {"id": "s"}}))
+            async for raw in socket:
+                if json.loads(raw)["type"] == "session.close":
+                    await socket.send(json.dumps({"type": "session.closed", "reason": "close_requested"}))
+
+        cet = timezone(timedelta(hours=1))
+        clock = [datetime(2026, 11, 30, 14, 20, tzinfo=cet), datetime(2026, 12, 1, 8, 5, tzinfo=cet)]
+
+        async with serve(provider, "127.0.0.1", 0) as server:
+            url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/live/sessions"
+            config, flow, integration = gpt_config(url)
+            flow.instructions = "Be brief."
+            with (
+                patch("app.openai_live_lazy.IDLE_CLOSE_SECS", 0.5),
+                patch("app.openai_live_ha._local_now", side_effect=clock),
+            ):
+                llm, _ = main._openai_live_service(
+                    config, flow, integration, None,
+                    service_class=functools.partial(LazyOpenAILiveLLMService, lazy=True),
+                )
+                user, assistant = LLMContextAggregatorPair(LLMContext())
+                worker = PipelineWorker(Pipeline([user, llm, assistant]), enable_rtvi=False)
+                run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(worker))
+                await worker.queue_frame(LLMRunFrame())
+                frame = InputAudioRawFrame(b"\x01\x00" * 1600, 16000, 1)
+                for wake in (1, 2):
+                    async with asyncio.timeout(5):
+                        while len(starts) < wake:
+                            await worker.queue_frame(frame)
+                            await asyncio.sleep(0.1)
+                        while llm._live_wanted:  # wait for the idle close before the next wake
+                            await asyncio.sleep(0.05)
+                await worker.queue_frame(EndFrame())
+                await asyncio.wait_for(run, 5)
+
+        for start, stamp, stale in (
+            (starts[0], "Monday, 2026-11-30 14:20 (UTC+01:00)", "2026-12-01"),
+            (starts[1], "Tuesday, 2026-12-01 08:05 (UTC+01:00)", "2026-11-30"),
+        ):
+            session = start["session"]
+            for instructions in (session["instructions"], session["delegation"]["responses"]["instructions"]):
+                self.assertIn("Be brief.", instructions)
+                self.assertIn(f"Current local date and time: {stamp}", instructions)
+                self.assertNotIn(stale, instructions)
 
     def test_delegated_backend_uses_lowest_reasoning_unless_flow_sets_one(self):
         config, flow, integration = gpt_config("ws://127.0.0.1:1/v1/live/sessions")
