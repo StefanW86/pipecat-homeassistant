@@ -99,6 +99,7 @@ from app.audio_debug import (
     list_audio_recordings,
 )
 from app.api_auth import ApiAuthMiddleware, extract_token as _extract_token
+from app.log_redaction import install_token_redaction
 from app.esphome_provisioner import ESPHomeProvisioner
 from app.mcp_bridge import (
     CombinedMCPBridge,
@@ -121,6 +122,7 @@ from app.openai_live_lazy import LazyOpenAILiveLLMService
 from app.va_pipecat_protocol import VaPipecatProtocol
 from app.web_search_tool import run_gemini_web_search, run_openai_web_search, web_search_schema
 
+install_token_redaction()
 STORE = ConfigStore()
 STARTED_AT = time.time()
 UI_DIR = Path(__file__).parent / "ui"
