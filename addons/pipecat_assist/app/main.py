@@ -839,6 +839,11 @@ async def api_status(request: Request):
     }
 
 
+# Tools and models are fixed when a session starts; a config update closes
+# these so the satellites reconnect (within ~1 s) with the new config.
+SATELLITE_SOCKETS: set[WebSocket] = set()
+
+
 @app.websocket("/api/assist/esphome")
 @app.websocket("/api/assist/browser/stream")
 async def api_esphome_satellite(websocket: WebSocket):
@@ -894,6 +899,7 @@ async def api_esphome_satellite(websocket: WebSocket):
     # would churn the satellite pipeline and MCP/model warm state.
     if not browser:
         runner_args.pipeline_idle_timeout_secs = None
+        SATELLITE_SOCKETS.add(websocket)
     try:
         await bot(runner_args)
     except WebSocketDisconnect:
@@ -909,6 +915,8 @@ async def api_esphome_satellite(websocket: WebSocket):
             await websocket.send_text(payload)
         with suppress(Exception):
             await websocket.close(code=1011)
+    finally:
+        SATELLITE_SOCKETS.discard(websocket)
 
 
 @app.get("/api/assist/config")
@@ -922,6 +930,11 @@ async def api_update_config(payload: dict[str, Any], request: Request):
     config = STORE.update_from_public(payload)
     _schedule_ha_assist_warmup(config, reason="config_update")
     ESPHOME_PROVISIONER.request_scan()
+    if SATELLITE_SOCKETS:
+        logger.info("Config updated: closing {} satellite session(s) to reconnect", len(SATELLITE_SOCKETS))
+    for satellite in list(SATELLITE_SOCKETS):
+        with suppress(Exception):
+            await satellite.close(code=1012, reason="config updated")
     return _config_response(config, request)
 
 
