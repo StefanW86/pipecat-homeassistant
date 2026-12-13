@@ -24,6 +24,7 @@ class OnAudioLevelTrigger;
 class OnRepeatedFailureTrigger;
 class OnFollowupOpenedTrigger;
 class OnErrorTrigger;
+class OnRingTrigger;
 
 class VaPipecat : public Component, public api::CustomAPIDevice {
  public:
@@ -52,6 +53,7 @@ class VaPipecat : public Component, public api::CustomAPIDevice {
     followup_opened_triggers_.push_back(t);
   }
   void add_on_error_trigger(OnErrorTrigger *t) { error_triggers_.push_back(t); }
+  void add_on_ring_trigger(OnRingTrigger *t) { ring_triggers_.push_back(t); }
 
   bool is_connected() const { return ws_connected_; }
 
@@ -169,6 +171,8 @@ class VaPipecat : public Component, public api::CustomAPIDevice {
   std::vector<OnRepeatedFailureTrigger *> repeated_failure_triggers_;
   std::vector<OnFollowupOpenedTrigger *> followup_opened_triggers_;
   std::vector<OnErrorTrigger *> error_triggers_;
+  std::vector<OnRingTrigger *> ring_triggers_;
+  static constexpr size_t kRingUrlMax = 512;
 
   // Counts consecutive failed reconnect attempts. Reset to 0 on a clean
   // WS_CONNECTED event. When it hits kRepeatedFailureThreshold we fire the

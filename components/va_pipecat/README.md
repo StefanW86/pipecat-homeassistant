@@ -110,6 +110,10 @@ button:
   it does not run an FFT or allocate from an audio callback.
 - **`on_error`**: receives a stable error `code` and a human-readable
   `message`.
+- **`on_ring`**: fires for a backend `{"type":"ring"}` message (timer or
+  alarm), independent of phase and playback. Receives `url`: the optional
+  sound file from the message (plain `http://`, at most 512 characters), empty
+  if absent.
 - **`on_repeated_failure`**: fires after repeated WebSocket reconnect failures.
 - **`on_followup_opened`**: compatibility hook for a device-managed follow-up
   chime. Normal Pipecat follow-up turns do not require it.

@@ -661,6 +661,22 @@ void VaPipecat::handle_text_(const char *data, size_t len) {
   std::string msg(data, len);
   ESP_LOGD(TAG, "WS text: %s", msg.c_str());
 
+  // Timer/alarm ring from the backend: independent of phase and playback, so
+  // it is handled before everything else. Only the optional plain-http sound
+  // URL is passed on (an empty string means "built-in sound").
+  if (msg.find("\"type\":\"ring\"") != std::string::npos) {
+    std::string url;
+    if (!parse_string_after_key(msg, "\"url\":\"", url) || url.size() > kRingUrlMax ||
+        url.rfind("http://", 0) != 0) {
+      url.clear();
+    }
+    this->defer([this, url]() {
+      for (auto *trigger : this->ring_triggers_)
+        trigger->trigger(url);
+    });
+    return;
+  }
+
   if (msg.find("\"type\":\"error\"") != std::string::npos) {
     ESP_LOGW(TAG, "Server reported error: %s", msg.c_str());
     // Without an audible cue the user just sees the LED go idle and

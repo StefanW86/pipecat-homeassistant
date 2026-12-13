@@ -41,6 +41,13 @@ class OnFollowupOpenedTrigger : public Trigger<> {
   }
 };
 
+// Fires when the backend sends {"type":"ring"}. `url` is the optional sound
+// file to play (plain http only), empty for the built-in sound.
+class OnRingTrigger : public Trigger<std::string> {
+ public:
+  explicit OnRingTrigger(VaPipecat *parent) { parent->add_on_ring_trigger(this); }
+};
+
 class OnErrorTrigger : public Trigger<std::string, std::string> {
  public:
   explicit OnErrorTrigger(VaPipecat *parent) { parent->add_on_error_trigger(this); }

@@ -23,6 +23,7 @@ CONF_ON_TRANSCRIPT = "on_transcript"
 CONF_ON_AUDIO_LEVEL = "on_audio_level"
 CONF_ON_REPEATED_FAILURE = "on_repeated_failure"
 CONF_ON_FOLLOWUP_OPENED = "on_followup_opened"
+CONF_ON_RING = "on_ring"
 
 
 def validate_websocket_url(value):
@@ -48,6 +49,9 @@ OnRepeatedFailureTrigger = va_pipecat_ns.class_(
 )
 OnFollowupOpenedTrigger = va_pipecat_ns.class_(
     "OnFollowupOpenedTrigger", automation.Trigger.template()
+)
+OnRingTrigger = va_pipecat_ns.class_(
+    "OnRingTrigger", automation.Trigger.template(cg.std_string)
 )
 OnErrorTrigger = va_pipecat_ns.class_(
     "OnErrorTrigger", automation.Trigger.template(cg.std_string, cg.std_string)
@@ -106,6 +110,11 @@ CONFIG_SCHEMA = cv.All(
                     cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(
                         OnFollowupOpenedTrigger
                     ),
+                }
+            ),
+            cv.Optional(CONF_ON_RING): automation.validate_automation(
+                {
+                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(OnRingTrigger),
                 }
             ),
             cv.Optional(CONF_ON_ERROR): automation.validate_automation(
@@ -201,6 +210,10 @@ async def to_code(config):
     for conf in config.get(CONF_ON_FOLLOWUP_OPENED, []):
         trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID], var)
         await automation.build_automation(trigger, [], conf)
+
+    for conf in config.get(CONF_ON_RING, []):
+        trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID], var)
+        await automation.build_automation(trigger, [(cg.std_string, "url")], conf)
 
     for conf in config.get(CONF_ON_ERROR, []):
         trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID], var)
